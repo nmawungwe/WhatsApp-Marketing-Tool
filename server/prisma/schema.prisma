@@ -1,0 +1,78 @@
+// server/prisma/schema.prisma
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Contact {
+  id        String   @id @default(uuid())
+  phone     String   @unique
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  campaignContacts CampaignContact[]
+
+  @@map("contacts")
+}
+
+enum CampaignStatus {
+  draft
+  sending
+  completed
+  paused
+  failed
+}
+
+model Campaign {
+  id              String         @id @default(uuid())
+  name            String
+  messageTemplate String         @map("message_template")
+  imagePath       String?        @map("image_path")
+  status          CampaignStatus @default(draft)
+  totalContacts   Int            @default(0) @map("total_contacts")
+  sentCount       Int            @default(0) @map("sent_count")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+
+  campaignContacts CampaignContact[]
+
+  @@map("campaigns")
+}
+
+enum DeliveryStatus {
+  queued
+  sending
+  sent
+  delivered
+  read
+  failed
+}
+
+model CampaignContact {
+  id             String         @id @default(uuid())
+  campaignId     String         @map("campaign_id")
+  contactId      String         @map("contact_id")
+  deliveryStatus DeliveryStatus @default(queued) @map("delivery_status")
+  sentAt         DateTime?      @map("sent_at")
+  error          String?
+
+  campaign Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  contact  Contact  @relation(fields: [contactId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, contactId])
+  @@map("campaign_contacts")
+}
+
+model Session {
+  id          String   @id @default(uuid())
+  phoneNumber String?  @map("phone_number")
+  status      String   @default("disconnected")
+  createdAt   DateTime @default(now()) @map("created_at")
+  updatedAt   DateTime @updatedAt @map("updated_at")
+
+  @@map("sessions")
+}
