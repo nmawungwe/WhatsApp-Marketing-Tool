@@ -6,3 +6,4 @@ uploads/*
 !uploads/.gitkeep
 .wwebjs_auth/
 .auth_state/
+.DS_Store
