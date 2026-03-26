@@ -10,7 +10,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { api } from "@/lib/api";
+import { api, type CampaignSummary } from "@/lib/api";
 
 const statusVariant: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
   draft: "secondary",
@@ -52,7 +52,7 @@ export default function CampaignDashboard() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {campaigns.map((campaign: any) => (
+              {campaigns.map((campaign: CampaignSummary) => (
                 <TableRow key={campaign.id}>
                   <TableCell>
                     <Link

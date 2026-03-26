@@ -1,47 +1,88 @@
 import { useEffect, useState } from "react";
+import { toDataURL } from "qrcode";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { getSocket } from "@/lib/socket";
-import { api } from "@/lib/api";
-
-type ConnectionStatus = "disconnected" | "waiting-qr" | "connected" | "logged-out";
+import { api, type ConnectionStatus, type SessionStatus } from "@/lib/api";
 
 export default function ConnectionPage() {
   const [status, setStatus] = useState<ConnectionStatus>("disconnected");
   const [qrCode, setQrCode] = useState<string | null>(null);
+  const [qrImage, setQrImage] = useState<string | null>(null);
   const [phoneNumber, setPhoneNumber] = useState<string | null>(null);
   const [dailyCount, setDailyCount] = useState(0);
 
   useEffect(() => {
     const socket = getSocket();
 
+    void Promise.all([api.getSessionStatus(), api.getHealth()])
+      .then(([session, health]) => {
+        setStatus(session.status);
+        setPhoneNumber(session.phoneNumber ?? null);
+        setQrCode(session.qr ?? null);
+        setQrImage(null);
+        setDailyCount(health.dailyMessageCount);
+      })
+      .catch(() => {});
+
     socket.on("qr", ({ qr }: { qr: string }) => {
+      setQrImage(null);
       setQrCode(qr);
       setStatus("waiting-qr");
     });
 
-    socket.on("connection-status", ({ status: s, phoneNumber: p }: any) => {
+    socket.on("connection-status", ({ status: s, phoneNumber: p }: SessionStatus) => {
       if (s === "connected") {
         setStatus("connected");
-        setPhoneNumber(p);
+        setPhoneNumber(p ?? null);
         setQrCode(null);
+        setQrImage(null);
+        void api.getHealth().then((health) => setDailyCount(health.dailyMessageCount)).catch(() => {});
       } else if (s === "disconnected") {
         setStatus("disconnected");
         setPhoneNumber(null);
+        setQrCode(null);
+        setQrImage(null);
       } else if (s === "logged-out") {
         setStatus("logged-out");
         setPhoneNumber(null);
         setQrCode(null);
+        setQrImage(null);
       }
     });
-
-    api.getHealth().then((h) => setDailyCount(h.dailyMessageCount)).catch(() => {});
 
     return () => {
       socket.off("qr");
       socket.off("connection-status");
     };
   }, []);
+
+  useEffect(() => {
+    if (!qrCode) {
+      return;
+    }
+
+    let cancelled = false;
+
+    void toDataURL(qrCode, {
+      margin: 1,
+      width: 256,
+    })
+      .then((dataUrl: string) => {
+        if (!cancelled) {
+          setQrImage(dataUrl);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setQrImage(null);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [qrCode]);
 
   const statusBadge = {
     disconnected: <Badge variant="destructive">Disconnected</Badge>,
@@ -74,11 +115,15 @@ export default function ConnectionPage() {
                 Settings &gt; Linked Devices &gt; Link a Device
               </p>
               <div className="flex justify-center p-4 bg-white rounded-lg">
-                <img
-                  src={`https://api.qrserver.com/v1/create-qr-code/?size=256x256&data=${encodeURIComponent(qrCode)}`}
-                  alt="WhatsApp QR Code"
-                  className="w-64 h-64"
-                />
+                {qrImage ? (
+                  <img
+                    src={qrImage}
+                    alt="WhatsApp QR Code"
+                    className="w-64 h-64"
+                  />
+                ) : (
+                  <p className="text-sm text-muted-foreground">Generating QR code...</p>
+                )}
               </div>
               <p className="text-xs text-muted-foreground text-center">
                 QR code refreshes automatically

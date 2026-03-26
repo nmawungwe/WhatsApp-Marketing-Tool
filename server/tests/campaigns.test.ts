@@ -34,6 +34,16 @@ describe("CampaignService", () => {
       expect(campaign.campaignContacts).toHaveLength(2);
       expect(campaign.campaignContacts[0].deliveryStatus).toBe("queued");
     });
+
+    it("rejects campaigns with unknown contact ids", async () => {
+      await expect(
+        campaignService.create({
+          name: "Broken Campaign",
+          messageTemplate: "Hi {{name}}",
+          contactIds: ["missing-contact-id"],
+        })
+      ).rejects.toThrow("One or more selected contacts no longer exist");
+    });
   });
 
   describe("getAll", () => {
@@ -103,6 +113,29 @@ describe("CampaignService", () => {
         ""
       );
       expect(result).toBe("Hi , check this out!");
+    });
+  });
+
+  describe("syncCompletionStatus", () => {
+    it("marks the campaign completed when no queued recipients remain", async () => {
+      await contactService.importFromCsv([
+        { name: "John", phone: "263771234567" },
+      ]);
+      const contacts = await contactService.getAll();
+      const campaign = await campaignService.create({
+        name: "Done",
+        messageTemplate: "Hi {{name}}",
+        contactIds: contacts.map((contact) => contact.id),
+      });
+
+      await campaignService.updateStatus(campaign.id, "sending");
+      await campaignService.updateContactStatus(
+        campaign.campaignContacts[0].id,
+        "sent"
+      );
+
+      const completed = await campaignService.syncCompletionStatus(campaign.id);
+      expect(completed?.status).toBe("completed");
     });
   });
 });

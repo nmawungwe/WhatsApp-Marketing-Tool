@@ -13,7 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { api } from "@/lib/api";
+import { api, type CampaignContact, type CampaignDetails } from "@/lib/api";
 import { getSocket } from "@/lib/socket";
 import { Pause, Play } from "lucide-react";
 
@@ -42,7 +42,7 @@ export default function CampaignDetail() {
   });
 
   const resumeMutation = useMutation({
-    mutationFn: () => api.sendCampaign(id!),
+    mutationFn: () => api.resumeCampaign(id!),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["campaign", id] }),
   });
 
@@ -70,14 +70,14 @@ export default function CampaignDetail() {
     return <p className="text-muted-foreground">Loading...</p>;
   }
 
-  const campaign = data.campaign;
+  const campaign: CampaignDetails = data.campaign;
   const progress =
     campaign.totalContacts > 0
       ? (campaign.sentCount / campaign.totalContacts) * 100
       : 0;
 
   const statusCounts = campaign.campaignContacts.reduce(
-    (acc: Record<string, number>, cc: any) => {
+    (acc: Record<string, number>, cc: CampaignContact) => {
       acc[cc.deliveryStatus] = (acc[cc.deliveryStatus] || 0) + 1;
       return acc;
     },
@@ -119,7 +119,7 @@ export default function CampaignDetail() {
           <div className="flex gap-3 flex-wrap">
             {Object.entries(statusCounts).map(([status, count]) => (
               <div key={status} className={`px-3 py-1 rounded-full text-xs font-medium ${deliveryColors[status] || ""}`}>
-                {status}: {count as number}
+                {status}: {count}
               </div>
             ))}
           </div>
@@ -147,7 +147,7 @@ export default function CampaignDetail() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {campaign.campaignContacts.map((cc: any) => (
+              {campaign.campaignContacts.map((cc: CampaignContact) => (
                 <TableRow key={cc.id}>
                   <TableCell className="font-medium">{cc.contact.name}</TableCell>
                   <TableCell className="font-mono">{cc.contact.phone}</TableCell>

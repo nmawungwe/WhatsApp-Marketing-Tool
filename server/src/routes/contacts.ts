@@ -1,63 +1,85 @@
-import { Router, Request, Response } from "express";
+import { Router } from "express";
 import multer from "multer";
+import { z } from "zod";
 import { ContactService } from "../services/contact.service.js";
+import { ApiError, asyncHandler } from "../lib/http.js";
+import { parseCsv } from "../lib/csv.js";
 
 const router = Router();
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => {
+    const isCsv =
+      file.originalname.toLowerCase().endsWith(".csv") ||
+      ["text/csv", "text/plain", "application/vnd.ms-excel"].includes(file.mimetype);
+
+    if (!isCsv) {
+      cb(new ApiError(400, "Only CSV files are supported"));
+      return;
+    }
+
+    cb(null, true);
+  },
+});
 const contactService = new ContactService();
 
+const searchQuerySchema = z.object({
+  search: z.string().trim().max(100).optional(),
+});
+
+const deleteContactsSchema = z.object({
+  ids: z.array(z.string().min(1)).min(1).max(500),
+});
+
 // GET /api/contacts?search=query
-router.get("/", async (req: Request, res: Response) => {
-  const search = req.query.search as string | undefined;
+router.get("/", asyncHandler(async (req, res) => {
+  const { search } = searchQuerySchema.parse(req.query);
   const contacts = await contactService.getAll(search);
   const total = await contactService.count();
   res.json({ contacts, total });
-});
+}));
 
 // POST /api/contacts/import — CSV upload
 router.post(
   "/import",
   upload.single("file"),
-  async (req: Request, res: Response) => {
+  asyncHandler(async (req, res) => {
     if (!req.file) {
-      res.status(400).json({ error: "No file uploaded" });
-      return;
+      throw new ApiError(400, "No file uploaded");
     }
 
-    const csvText = req.file.buffer.toString("utf-8");
-    const lines = csvText.trim().split("\n");
-    const header = lines[0].toLowerCase();
+    const rows = parseCsv(req.file.buffer.toString("utf-8"));
+    if (rows.length === 0) {
+      throw new ApiError(400, "CSV file is empty");
+    }
 
-    const cols = header.split(",").map((c) => c.trim());
+    const [header, ...dataRows] = rows;
+    const cols = header.map((value) => value.toLowerCase());
     const nameIdx = cols.indexOf("name");
     const phoneIdx = cols.indexOf("phone");
 
     if (nameIdx === -1 || phoneIdx === -1) {
-      res
-        .status(400)
-        .json({ error: 'CSV must have "name" and "phone" columns' });
-      return;
+      throw new ApiError(400, 'CSV must have "name" and "phone" columns');
     }
 
-    const data = lines.slice(1).map((line) => {
-      const parts = line.split(",").map((p) => p.trim());
-      return { name: parts[nameIdx], phone: parts[phoneIdx] };
+    const data = dataRows.map((row) => {
+      return {
+        name: row[nameIdx] ?? "",
+        phone: row[phoneIdx] ?? "",
+      };
     });
 
     const result = await contactService.importFromCsv(data);
     res.json(result);
-  }
+  })
 );
 
 // DELETE /api/contacts
-router.delete("/", async (req: Request, res: Response) => {
-  const { ids } = req.body as { ids: string[] };
-  if (!ids || !Array.isArray(ids)) {
-    res.status(400).json({ error: "ids array required" });
-    return;
-  }
-  await contactService.deleteContacts(ids);
-  res.json({ deleted: ids.length });
-});
+router.delete("/", asyncHandler(async (req, res) => {
+  const { ids } = deleteContactsSchema.parse(req.body);
+  const result = await contactService.deleteContacts(ids);
+  res.json({ deleted: result.count });
+}));
 
 export default router;

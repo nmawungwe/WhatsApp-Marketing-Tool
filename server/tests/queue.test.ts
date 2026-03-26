@@ -32,4 +32,33 @@ describe("QueueService", () => {
     const count = await queueService.getDailyMessageCount();
     expect(typeof count).toBe("number");
   });
+
+  it("removes pending jobs for a paused campaign", async () => {
+    await queueService.enqueueCampaign("campaign-1", [
+      {
+        campaignContactId: "cc-1",
+        phone: "263771234567",
+        message: "Hi John!",
+      },
+      {
+        campaignContactId: "cc-2",
+        phone: "263771234568",
+        message: "Hi Jane!",
+      },
+    ]);
+
+    await queueService.enqueueCampaign("campaign-2", [
+      {
+        campaignContactId: "cc-3",
+        phone: "263771234569",
+        message: "Hi Mary!",
+      },
+    ]);
+
+    const removed = await queueService.removePendingJobsForCampaign("campaign-1");
+    const counts = await queueService.getQueueCounts();
+
+    expect(removed).toBe(2);
+    expect(counts.waiting + counts.delayed).toBe(1);
+  });
 });

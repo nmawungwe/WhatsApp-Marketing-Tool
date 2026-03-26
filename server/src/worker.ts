@@ -1,43 +1,72 @@
 // server/src/worker.ts
 import "dotenv/config";
-import { Worker } from "bullmq";
+import { UnrecoverableError, Worker } from "bullmq";
 import { redis } from "./lib/redis.js";
 import { BaileysService } from "./services/baileys.service.js";
 import { QueueService, MessageJobData } from "./services/queue.service.js";
 import { CampaignService } from "./services/campaign.service.js";
 import { createClient } from "redis";
+import {
+  CONNECTION_STATE_KEY,
+  defaultConnectionState,
+  type ConnectionState,
+} from "./lib/session-state.js";
+import { config } from "./config.js";
 
 const baileys = new BaileysService();
 const queueService = new QueueService();
 const campaignService = new CampaignService();
 
 // Redis pub/sub for Socket.io communication
-const publisher = createClient({ url: process.env.REDIS_URL || "redis://localhost:6379" });
+const publisher = createClient({ url: config.REDIS_URL });
 await publisher.connect();
 
-async function publish(event: string, data: any) {
+await publisher.set(CONNECTION_STATE_KEY, JSON.stringify(defaultConnectionState));
+
+async function updateConnectionState(state: ConnectionState) {
+  await publisher.set(CONNECTION_STATE_KEY, JSON.stringify(state));
+}
+
+async function publish(event: string, data: unknown) {
   await publisher.publish("whatsapp-events", JSON.stringify({ event, data }));
+
+  if (event === "qr") {
+    await updateConnectionState({ status: "waiting-qr", ...(data as { qr: string }) });
+    return;
+  }
+
+  if (event === "connection-status") {
+    await updateConnectionState(data as ConnectionState);
+  }
 }
 
 // Baileys event handlers
 baileys.on("qr", (qr: string) => {
   console.log("QR code received");
-  publish("qr", { qr });
+  void publish("qr", { qr }).catch((error) => {
+    console.error("Failed to publish QR event:", error);
+  });
 });
 
 baileys.on("connected", (phoneNumber: string) => {
   console.log(`Connected as ${phoneNumber}`);
-  publish("connection-status", { status: "connected", phoneNumber });
+  void publish("connection-status", { status: "connected", phoneNumber }).catch((error) => {
+    console.error("Failed to publish connection event:", error);
+  });
 });
 
 baileys.on("disconnected", (reason: number) => {
   console.log(`Disconnected: ${reason}`);
-  publish("connection-status", { status: "disconnected", reason });
+  void publish("connection-status", { status: "disconnected", reason }).catch((error) => {
+    console.error("Failed to publish disconnect event:", error);
+  });
 });
 
 baileys.on("logged-out", () => {
   console.log("Logged out");
-  publish("connection-status", { status: "logged-out" });
+  void publish("connection-status", { status: "logged-out" }).catch((error) => {
+    console.error("Failed to publish logout event:", error);
+  });
 });
 
 // Message worker
@@ -46,27 +75,56 @@ const worker = new Worker<MessageJobData>(
   async (job) => {
     const { campaignContactId, phone, message, imagePath, campaignId } = job.data;
 
-    // Check daily cap
-    if (!(await queueService.isUnderDailyCap())) {
-      throw new Error("Daily message cap reached");
+    if (campaignId) {
+      const campaign = await campaignService.getById(campaignId);
+      if (!campaign) {
+        throw new Error("Campaign not found");
+      }
+
+      if (campaign.status !== "sending") {
+        await campaignService.updateContactStatus(campaignContactId, "queued");
+        await publish("message-status", { campaignContactId, status: "queued" });
+        return;
+      }
     }
 
     // Check if WhatsApp is connected
     if (!baileys.isConnected()) {
       if (campaignId) {
+        await campaignService.updateContactStatus(campaignContactId, "queued");
         await campaignService.updateStatus(campaignId, "paused");
-        publish("campaign-update", { campaignId, status: "paused", reason: "WhatsApp disconnected" });
+        await queueService.removePendingJobsForCampaign(campaignId);
+        await publish("message-status", { campaignContactId, status: "queued" });
+        await publish("campaign-update", {
+          campaignId,
+          status: "paused",
+          reason: "WhatsApp disconnected",
+        });
       }
-      throw new Error("WhatsApp not connected");
+      return;
+    }
+
+    // Reserve a daily cap slot before sending so parallel workers cannot overshoot.
+    if (!(await queueService.reserveDailyMessageSlot())) {
+      if (campaignId) {
+        await campaignService.updateContactStatus(campaignContactId, "queued");
+        await campaignService.updateStatus(campaignId, "paused");
+        await queueService.removePendingJobsForCampaign(campaignId);
+        await publish("message-status", { campaignContactId, status: "queued" });
+        await publish("campaign-update", {
+          campaignId,
+          status: "paused",
+          reason: "Daily message cap reached",
+        });
+      }
+      return;
     }
 
     // Update status to sending
     await campaignService.updateContactStatus(campaignContactId, "sending");
-    publish("message-status", { campaignContactId, status: "sending" });
+    await publish("message-status", { campaignContactId, status: "sending" });
 
-    // Random delay for human-like behavior (15-40 seconds)
-    const delay = 15000 + Math.random() * 25000;
-    await new Promise((resolve) => setTimeout(resolve, delay));
+    let deliveryAttempted = false;
 
     try {
       // Send message
@@ -75,34 +133,53 @@ const worker = new Worker<MessageJobData>(
       } else {
         await baileys.sendTextMessage(phone, message);
       }
+      deliveryAttempted = true;
 
       // Update status
       await campaignService.updateContactStatus(campaignContactId, "sent");
-      await queueService.incrementDailyCount();
 
       if (campaignId) {
         await campaignService.incrementSentCount(campaignId);
-
-        // Check if campaign is complete
-        const campaign = await campaignService.getById(campaignId);
-        if (campaign && campaign.sentCount >= campaign.totalContacts) {
-          await campaignService.updateStatus(campaignId, "completed");
-          publish("campaign-update", { campaignId, status: "completed" });
+        const completedCampaign = await campaignService.syncCompletionStatus(campaignId);
+        if (completedCampaign?.status === "completed") {
+          await publish("campaign-update", { campaignId, status: "completed" });
         }
       }
 
-      publish("message-status", { campaignContactId, status: "sent" });
+      await publish("message-status", { campaignContactId, status: "sent" });
     } catch (error: any) {
+      if (deliveryAttempted) {
+        console.error("Message sent but bookkeeping failed:", error);
+        throw new UnrecoverableError(
+          "Message sent but bookkeeping failed; refusing to retry automatically"
+        );
+      }
+
+      await queueService.releaseDailyMessageSlot();
+
+      const maxAttempts =
+        typeof job.opts.attempts === "number" ? job.opts.attempts : 1;
+      const willRetry = job.attemptsMade + 1 < maxAttempts;
+      const nextStatus = willRetry ? "queued" : "failed";
+
       await campaignService.updateContactStatus(
         campaignContactId,
-        "failed",
+        nextStatus,
         error.message
       );
-      publish("message-status", {
+      await publish("message-status", {
         campaignContactId,
-        status: "failed",
+        status: nextStatus,
         error: error.message,
       });
+
+      if (!willRetry && campaignId) {
+        const completedCampaign = await campaignService.syncCompletionStatus(campaignId);
+        if (completedCampaign?.status === "completed") {
+          await publish("campaign-update", { campaignId, status: "completed" });
+        }
+      }
+
       throw error;
     }
   },

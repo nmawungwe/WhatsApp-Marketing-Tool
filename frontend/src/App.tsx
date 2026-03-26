@@ -5,6 +5,7 @@ import ContactsPage from "./pages/ContactsPage";
 import NewCampaignPage from "./pages/NewCampaignPage";
 import CampaignDashboard from "./pages/CampaignDashboard";
 import CampaignDetail from "./pages/CampaignDetail";
+import { AppErrorBoundary } from "./components/AppErrorBoundary";
 
 const queryClient = new QueryClient();
 
@@ -39,21 +40,23 @@ function Nav() {
 
 export default function App() {
   return (
-    <QueryClientProvider client={queryClient}>
-      <BrowserRouter>
-        <div className="min-h-screen bg-background text-foreground">
-          <Nav />
-          <main className="container mx-auto p-6">
-            <Routes>
-              <Route path="/" element={<ConnectionPage />} />
-              <Route path="/contacts" element={<ContactsPage />} />
-              <Route path="/campaigns/new" element={<NewCampaignPage />} />
-              <Route path="/campaigns" element={<CampaignDashboard />} />
-              <Route path="/campaigns/:id" element={<CampaignDetail />} />
-            </Routes>
-          </main>
-        </div>
-      </BrowserRouter>
-    </QueryClientProvider>
+    <AppErrorBoundary>
+      <QueryClientProvider client={queryClient}>
+        <BrowserRouter>
+          <div className="min-h-screen bg-background text-foreground">
+            <Nav />
+            <main className="container mx-auto p-6">
+              <Routes>
+                <Route path="/" element={<ConnectionPage />} />
+                <Route path="/contacts" element={<ContactsPage />} />
+                <Route path="/campaigns/new" element={<NewCampaignPage />} />
+                <Route path="/campaigns" element={<CampaignDashboard />} />
+                <Route path="/campaigns/:id" element={<CampaignDetail />} />
+              </Routes>
+            </main>
+          </div>
+        </BrowserRouter>
+      </QueryClientProvider>
+    </AppErrorBoundary>
   );
 }

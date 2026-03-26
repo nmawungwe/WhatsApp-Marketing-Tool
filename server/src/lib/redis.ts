@@ -1,8 +1,7 @@
 // server/src/lib/redis.ts
 import IORedis from "ioredis";
+import { config } from "../config.js";
 
-const REDIS_URL = process.env.REDIS_URL || "redis://localhost:6379";
-
-export const redis = new IORedis(REDIS_URL, {
+export const redis = new IORedis(config.REDIS_URL, {
   maxRetriesPerRequest: null,
 });

@@ -7,30 +7,40 @@ interface CsvRow {
 
 export class ContactService {
   async importFromCsv(data: CsvRow[]) {
-    let imported = 0;
     let skipped = 0;
+    const uniqueContacts: CsvRow[] = [];
+    const seenPhones = new Set<string>();
 
     for (const row of data) {
       const phone = row.phone.replace(/\D/g, "");
-      if (!phone || !row.name) {
+      const name = row.name.trim();
+
+      if (!phone || !name) {
         skipped++;
         continue;
       }
-      try {
-        await prisma.contact.create({
-          data: { name: row.name.trim(), phone },
-        });
-        imported++;
-      } catch (e: any) {
-        if (e.code === "P2002") {
-          skipped++;
-        } else {
-          throw e;
-        }
+
+      if (seenPhones.has(phone)) {
+        skipped++;
+        continue;
       }
+
+      seenPhones.add(phone);
+      uniqueContacts.push({ name, phone });
     }
 
-    return { imported, skipped };
+    if (uniqueContacts.length === 0) {
+      return { imported: 0, skipped };
+    }
+
+    const result = await prisma.contact.createMany({
+      data: uniqueContacts,
+      skipDuplicates: true,
+    });
+
+    skipped += uniqueContacts.length - result.count;
+
+    return { imported: result.count, skipped };
   }
 
   async getAll(search?: string) {

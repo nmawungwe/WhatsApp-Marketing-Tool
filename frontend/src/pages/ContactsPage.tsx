@@ -11,18 +11,20 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { api } from "@/lib/api";
+import { api, type Contact } from "@/lib/api";
 import { Upload, Trash2, Search } from "lucide-react";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
 export default function ContactsPage() {
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const debouncedSearch = useDebouncedValue(search, 250);
 
   const { data, isLoading } = useQuery({
-    queryKey: ["contacts", search],
-    queryFn: () => api.getContacts(search || undefined),
+    queryKey: ["contacts", debouncedSearch],
+    queryFn: () => api.getContacts(debouncedSearch || undefined),
   });
 
   const importMutation = useMutation({
@@ -56,7 +58,7 @@ export default function ContactsPage() {
     if (selected.size === contacts.length) {
       setSelected(new Set());
     } else {
-      setSelected(new Set(contacts.map((c: any) => c.id)));
+      setSelected(new Set(contacts.map((contact) => contact.id)));
     }
   };
 
@@ -130,7 +132,7 @@ export default function ContactsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {contacts.map((contact: any) => (
+                {contacts.map((contact: Contact) => (
                   <TableRow key={contact.id}>
                     <TableCell>
                       <input

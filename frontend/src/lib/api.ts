@@ -1,5 +1,53 @@
 const BASE_URL = "/api";
 
+export type ConnectionStatus = "disconnected" | "waiting-qr" | "connected" | "logged-out";
+export type CampaignStatus = "draft" | "sending" | "completed" | "paused" | "failed";
+export type DeliveryStatus =
+  | "queued"
+  | "sending"
+  | "sent"
+  | "delivered"
+  | "read"
+  | "failed";
+
+export interface Contact {
+  id: string;
+  name: string;
+  phone: string;
+  createdAt: string;
+}
+
+export interface CampaignContact {
+  id: string;
+  deliveryStatus: DeliveryStatus;
+  sentAt: string | null;
+  error: string | null;
+  contact: Contact;
+}
+
+export interface CampaignSummary {
+  id: string;
+  name: string;
+  messageTemplate: string;
+  imagePath: string | null;
+  status: CampaignStatus;
+  totalContacts: number;
+  sentCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CampaignDetails extends CampaignSummary {
+  campaignContacts: CampaignContact[];
+}
+
+export interface SessionStatus {
+  status: ConnectionStatus;
+  phoneNumber?: string;
+  reason?: number;
+  qr?: string;
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const res = await fetch(`${BASE_URL}${path}`, {
     ...options,
@@ -21,7 +69,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
 export const api = {
   getContacts: (search?: string) =>
-    request<{ contacts: any[]; total: number }>(
+    request<{ contacts: Contact[]; total: number }>(
       `/contacts${search ? `?search=${encodeURIComponent(search)}` : ""}`
     ),
   importContacts: (file: File) => {
@@ -37,10 +85,10 @@ export const api = {
       method: "DELETE",
       body: JSON.stringify({ ids }),
     }),
-  getCampaigns: () => request<{ campaigns: any[] }>("/campaigns"),
-  getCampaign: (id: string) => request<{ campaign: any }>(`/campaigns/${id}`),
+  getCampaigns: () => request<{ campaigns: CampaignSummary[] }>("/campaigns"),
+  getCampaign: (id: string) => request<{ campaign: CampaignDetails }>(`/campaigns/${id}`),
   createCampaign: (data: FormData) =>
-    request<{ campaign: any }>("/campaigns", {
+    request<{ campaign: CampaignDetails }>("/campaigns", {
       method: "POST",
       body: data,
     }),
@@ -52,6 +100,11 @@ export const api = {
     request<{ message: string }>(`/campaigns/${id}/pause`, {
       method: "POST",
     }),
+  resumeCampaign: (id: string) =>
+    request<{ message: string; queued: number }>(`/campaigns/${id}/resume`, {
+      method: "POST",
+    }),
+  getSessionStatus: () => request<SessionStatus>("/session/status"),
   getHealth: () =>
     request<{ status: string; dailyMessageCount: number }>("/health"),
 };

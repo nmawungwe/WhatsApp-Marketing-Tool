@@ -13,8 +13,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Badge } from "@/components/ui/badge";
-import { api } from "@/lib/api";
+import { api, type Contact } from "@/lib/api";
 import { Send, ImagePlus, X } from "lucide-react";
+import { useDebouncedValue } from "@/hooks/useDebouncedValue";
 
 type Step = "contacts" | "compose" | "review";
 
@@ -27,10 +28,11 @@ export default function NewCampaignPage() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 250);
 
   const { data: contactsData } = useQuery({
-    queryKey: ["contacts", search],
-    queryFn: () => api.getContacts(search || undefined),
+    queryKey: ["contacts", debouncedSearch],
+    queryFn: () => api.getContacts(debouncedSearch || undefined),
   });
 
   const createMutation = useMutation({
@@ -50,7 +52,7 @@ export default function NewCampaignPage() {
   });
 
   const contacts = contactsData?.contacts ?? [];
-  const selectedContacts = contacts.filter((c: any) => selectedIds.has(c.id));
+  const selectedContacts = contacts.filter((contact) => selectedIds.has(contact.id));
   const sampleName = selectedContacts[0]?.name || "John";
   const previewMessage = messageTemplate.replace(/\{\{name\}\}/g, sampleName);
   const estimatedMinutes = Math.ceil((selectedIds.size * 32.5) / 60);
@@ -66,7 +68,7 @@ export default function NewCampaignPage() {
     if (selectedIds.size === contacts.length) {
       setSelectedIds(new Set());
     } else {
-      setSelectedIds(new Set(contacts.map((c: any) => c.id)));
+      setSelectedIds(new Set(contacts.map((contact) => contact.id)));
     }
   };
 
@@ -130,7 +132,7 @@ export default function NewCampaignPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {contacts.map((contact: any) => (
+                  {contacts.map((contact: Contact) => (
                     <TableRow key={contact.id}>
                       <TableCell>
                         <input
