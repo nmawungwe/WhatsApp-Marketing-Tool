@@ -17,6 +17,43 @@ services:
     volumes:
       - redisdata:/data
 
+  api:
+    build: ./server
+    ports:
+      - "3000:3000"
+    depends_on:
+      - postgres
+      - redis
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/whatsapp_marketing
+      REDIS_URL: redis://redis:6379
+    volumes:
+      - uploads:/app/uploads
+    command: >
+      sh -c "npx prisma migrate deploy && npx tsx src/index.ts"
+
+  worker:
+    build: ./server
+    depends_on:
+      - postgres
+      - redis
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/whatsapp_marketing
+      REDIS_URL: redis://redis:6379
+    volumes:
+      - uploads:/app/uploads
+      - auth_state:/app/.auth_state
+    command: npx tsx src/worker.ts
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+
 volumes:
   pgdata:
   redisdata:
+  uploads:
+  auth_state:
